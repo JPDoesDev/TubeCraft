@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.1 (2026-12-02)
+
+Hardening, after a security review. No change to the tubes made from an ordinary design.
+
+- Changed: the release zip is built by the release workflow from the tagged source, with its
+  SHA-256 and a build attestation, and is no longer kept in the repository (nor is the built
+  component). See [SECURITY.md](SECURITY.md).
+- Changed: the component no longer holds folder names of the machine it was built on.
+- Fixed: a body named like a tube with any text in brackets (`Tube 01 (spare)`) was taken for a
+  piece of that tube and could be cut. Only the numbered pieces SolidCraft makes (`Tube 01 (2)`)
+  are.
+- Fixed: a perpendicular cope removes only the cut face SolidCraft says it made and the pieces
+  of its own split, never a body that only has the expected name. The run stops if the face was
+  not made.
+- Fixed: sizes read from the design are checked. A pipe with a diameter that is not above 0 and
+  at most 2 m is skipped with a warning, and a wall that is no wall counts as a solid bar.
+- Fixed: a path of more than 500 curves or longer than 100 m is refused, where it could use up
+  the run's memory or time.
+- Fixed: a very large number in a body name could wrap round and give a name already used.
+
 ## 0.4.0 (2026-11-25)
 
 First public release.

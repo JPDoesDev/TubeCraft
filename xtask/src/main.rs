@@ -4,6 +4,8 @@
 //! - `cargo xtask check`  build, then `solidcraft-cli plugin check tubecraft`
 //! - `cargo xtask test`   build, then `solidcraft-cli plugin test tubecraft --require-cases`
 //! - `cargo xtask dist`   build, check, then zip the package into `dist/` (tests left out)
+//! - `cargo xtask zip`    build, then zip the package into `dist/`, without `solidcraft-cli`:
+//!   what the release workflow runs
 //! - `cargo xtask fixtures` remake the test designs that hold earlier tubes: each
 //!   `fixtures/NN-<name>.json` is a test case run on its design, in file order, and the result is
 //!   saved as `tubecraft/tests/<name>.sc` for later fixtures and cases to start from
@@ -33,9 +35,19 @@ fn run(cmd: &mut Command) {
 
 fn build() {
     let root = root();
+    // The component names no folder of the machine it was built on: the paths rustc puts in
+    // panic messages are cut back to the crate.
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+    let mut flags = vec![format!("--remap-path-prefix={}=.", root.display())];
+    if let Some(home) = cargo_home {
+        flags.push(format!("--remap-path-prefix={}=/cargo", home.display()));
+    }
     run(Command::new(env!("CARGO"))
         .current_dir(&root)
-        .args(["build", "-p", "tubecraft-plugin", "--release", "--target", "wasm32-unknown-unknown"]));
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+        .args(["build", "--locked", "-p", "tubecraft-plugin", "--release", "--target", "wasm32-unknown-unknown"]));
     let module = root.join("target/wasm32-unknown-unknown/release").join(CRATE_WASM);
     let bytes = std::fs::read(&module).unwrap_or_else(|e| {
         eprintln!("{}: {e}", module.display());
@@ -66,7 +78,7 @@ fn version() -> String {
     rest[start..end].to_string()
 }
 
-fn dist() {
+fn dist(check: bool) {
     let root = root();
     let dir = root.join("dist");
     std::fs::create_dir_all(&dir).unwrap();
@@ -81,7 +93,9 @@ fn dist() {
         }
     }
     run(Command::new("zip").current_dir(&root).arg("-X").arg(&zip).args(&files));
-    cli(&["plugin", "check", zip.to_str().unwrap()]);
+    if check {
+        cli(&["plugin", "check", zip.to_str().unwrap()]);
+    }
     eprintln!("wrote {}", zip.display());
 }
 
@@ -133,11 +147,15 @@ fn main() {
         Some("dist") => {
             build();
             cli(&["plugin", "check", PACKAGE]);
-            dist();
+            dist(true);
+        }
+        Some("zip") => {
+            build();
+            dist(false);
         }
         Some("fixtures") => fixtures(),
         _ => {
-            eprintln!("usage: cargo xtask build|check|test|dist|fixtures");
+            eprintln!("usage: cargo xtask build|check|test|dist|zip|fixtures");
             exit(2);
         }
     }

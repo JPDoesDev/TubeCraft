@@ -21,6 +21,9 @@ pub const TANGENT_TOL_DEG: f64 = 0.5;
 pub const JOIN_TOL_MM: f64 = 0.01;
 /// A miter's run-on reaches this far (mm) past its long point, so the cut has material to cut.
 pub const MITER_OVER_MM: f64 = 1.0;
+/// The longest centreline (mm) one tube may have. The sketch is data from anyone, and the work
+/// done per tube grows with its length; stock is a few metres.
+pub const MAX_TUBE_MM: f64 = 100_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharpJoints {
@@ -270,6 +273,11 @@ pub fn build(name: &str, sketch: i64, curves: &[(String, Curve)], existing: &[Ex
             "paths",
             format!("{a} and {b} meet at a sharp corner: one run makes one bent tube, so make each side of the corner as its own tube"),
         ));
+    }
+
+    let length = chain.length();
+    if !(length.is_finite() && length <= MAX_TUBE_MM) {
+        return Err(err("paths", format!("a tube of at most {}: this path is longer", inches(MAX_TUBE_MM))));
     }
 
     let r = opt.od_mm / 2.0;
@@ -637,6 +645,11 @@ pub(crate) mod tests {
         let drop = [line("l1", [0.0, tip], [t, -t]), arc("a1", [0.0, 0.0], 100.0, -45.0, 270.0), line("l2", [-t, -t], [0.0, tip])];
         let e = build("T", 1, &drop, &[], &o).unwrap_err();
         assert!(e.reason.contains("sharp corner"), "{e:?}");
+        // A path far longer than any tube.
+        let e = build("T", 1, &[line("l1", [0.0, 0.0], [MAX_TUBE_MM + 1.0, 0.0])], &[], &o).unwrap_err();
+        assert!(e.reason.contains("longer"), "{e:?}");
+        let e = build("T", 1, &[line("l1", [0.0, 0.0], [1e200, 1e200])], &[], &o).unwrap_err();
+        assert!(e.reason.contains("longer"), "{e:?}");
         // A bend tighter than the tube.
         let e = build("T", 1, &[line("l1", [0.0, 0.0], [100.0, 0.0]), arc("a1", [100.0, 20.0], 20.0, -90.0, 90.0)], &[], &o).unwrap_err();
         assert!(e.reason.contains("radius"));

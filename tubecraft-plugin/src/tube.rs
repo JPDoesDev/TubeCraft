@@ -77,7 +77,23 @@ pub fn length_mm(expr: &str, design_unit: &str) -> Option<f64> {
         "ft" | "'" => 12.0 * MM_PER_IN,
         _ => return None,
     };
-    Some(x * k)
+    Some(x * k).filter(|mm| mm.is_finite())
+}
+
+/// The largest outside diameter (mm) read from a pipe in the design. The design is data from
+/// anyone: a size past this is not tube, and the work done per joint grows with it.
+pub const MAX_OD_MM: f64 = 2000.0;
+/// The most curves one tube's path may have.
+pub const MAX_PATH_CURVES: usize = 500;
+
+/// Whether `body` is the body `name` or a piece of it, as SolidCraft names the pieces of a body
+/// cut in two: "<name> (2)".
+fn is_body_of(body: &str, name: &str) -> bool {
+    if body == name {
+        return true;
+    }
+    let piece = body.strip_prefix(name).and_then(|r| r.strip_prefix(" (")).and_then(|r| r.strip_suffix(')'));
+    piece.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 struct Input {
@@ -93,6 +109,9 @@ fn parse<H: Host>(h: &H, params: &Value) -> Result<Input, H::Err> {
     let paths = params.get("paths").and_then(Value::as_array).ok_or_else(|| bad("paths", "pick the sketch lines and arcs of one tube"))?;
     if paths.is_empty() {
         return Err(bad("paths", "pick the sketch lines and arcs of one tube"));
+    }
+    if paths.len() > MAX_PATH_CURVES {
+        return Err(bad("paths", &format!("one tube of at most {MAX_PATH_CURVES} lines and arcs")));
     }
     let mut sketch = None;
     let mut ids = Vec::new();
@@ -156,16 +175,16 @@ fn parse<H: Host>(h: &H, params: &Value) -> Result<Input, H::Err> {
 
 /// "<prefix> NN" with the first number above those already used, by bodies or features.
 fn next_name(taken: &[String], prefix: &str) -> String {
-    let mut max = 0;
+    let mut max: u64 = 0;
     for name in taken {
         if let Some(rest) = name.strip_prefix(prefix).and_then(|r| r.strip_prefix(' ')) {
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(n) = digits.parse::<usize>() {
+            if let Ok(n) = digits.parse::<u64>() {
                 max = max.max(n);
             }
         }
     }
-    format!("{prefix} {:02}", max + 1)
+    format!("{prefix} {:02}", max.saturating_add(1))
 }
 
 type SketchCurves = BTreeMap<String, Result<Curve, CurveError>>;
@@ -249,10 +268,16 @@ fn earlier_tubes<H: Host>(
             warnings.push(format!("{}: its diameter is not a plain length, so nothing is coped to it", d.name));
             continue;
         };
+        if !(od > 0.0 && od <= MAX_OD_MM) {
+            warnings.push(format!("{}: its diameter is not a tube size TubeCraft works with, so nothing is coped to it", d.name));
+            continue;
+        }
+        // A wall that is no wall (none, or not less than the radius) is a solid bar.
+        let wall = d.wall_mm.filter(|w| *w > 0.0 && *w < od / 2.0);
         let names = if d.body_names.is_empty() { vec![d.name.clone()] } else { d.body_names.clone() };
         let found: Vec<String> = bodies
             .iter()
-            .filter(|b| names.iter().any(|n| *b == n || b.starts_with(&format!("{n} ("))))
+            .filter(|b| names.iter().any(|n| is_body_of(b, n)))
             .cloned()
             .collect();
         if found.is_empty() {
@@ -279,7 +304,7 @@ fn earlier_tubes<H: Host>(
             name: d.name.clone(),
             bodies: found,
             od_mm: od,
-            wall_mm: d.wall_mm,
+            wall_mm: wall,
             sketch,
             chain: ch,
             polyline,
@@ -372,10 +397,19 @@ fn perp_cut<H: Host>(
     if sections.len() != cope.lines.len() {
         return Err(h.input_error("cope", format!("{label}: the cut lines could not be drawn")));
     }
-    let surface = format!("{label} face");
-    let reply = h.run("surface.loft", json!({"sections": sections, "name": format!("{label} face"), "body_name": surface}))?;
+    let face = format!("{label} face");
+    let reply = h.run("surface.loft", json!({"sections": sections, "name": face, "body_name": face}))?;
     features.extend(reply.get("feature").filter(|f| !f.is_null()).cloned());
-    let surface = strings(&reply["created_bodies"]).into_iter().next().unwrap_or(surface);
+    // Bodies are removed by name further down: only the one SolidCraft says this loft made,
+    // never a body that happens to have the name asked for.
+    let made = strings(&reply["created_bodies"]);
+    let [surface] = made.as_slice() else {
+        return Err(h.input_error("cope", format!("{label}: the cut face could not be made")));
+    };
+    let surface = surface.clone();
+    if surface == body {
+        return Err(h.input_error("cope", format!("{label}: the cut face could not be made")));
+    }
 
     let reply = h.run("solid.split_body", json!({"body": body, "tool": {"body": surface, "point": pt(cope.pick)}, "name": label}))?;
     features.extend(reply.get("feature").filter(|f| !f.is_null()).cloned());
@@ -399,7 +433,8 @@ fn perp_cut<H: Host>(
         for b in measured {
             let value = if by_volume { b["volume_mm3"].as_f64() } else { along(b) };
             if let (Some(n), Some(x)) = (b["name"].as_str(), value) {
-                if x > best {
+                // Only a piece of this split can be the one kept.
+                if x > best && pieces.iter().any(|p| p == n) {
                     best = x;
                     keep = n.to_string();
                 }
@@ -758,6 +793,33 @@ mod tests {
 
     fn cmds(h: &Fake) -> Vec<&str> {
         h.calls.iter().map(|(c, _)| c.as_str()).collect()
+    }
+
+    #[test]
+    fn design_data_is_not_trusted() {
+        // A length that overflows is no length.
+        assert_eq!(length_mm("1e400 mm", "mm"), None);
+        assert_eq!(length_mm("1e308 in", "mm"), None);
+        // Only the body itself and its numbered pieces belong to a tube.
+        assert!(is_body_of("Tube 01", "Tube 01") && is_body_of("Tube 01 (2)", "Tube 01"));
+        assert!(!is_body_of("Tube 01 (spare)", "Tube 01") && !is_body_of("Tube 01 ()", "Tube 01") && !is_body_of("Tube 011", "Tube 01"));
+        // A huge number in a name does not wrap round to a name already used.
+        let taken = ["Tube 18446744073709551615".to_string(), "Tube 4294967295".to_string()];
+        assert_eq!(next_name(&taken, "Tube"), "Tube 18446744073709551615");
+        assert_eq!(next_name(&taken[1..], "Tube"), "Tube 4294967296");
+        // A pipe of an absurd or negative size is not a tube to cope to.
+        for dia in ["1e9 mm", "-44.45 mm", "0 mm"] {
+            let odd = json!({"path_sketch": 1, "path": ["l1", "a1", "l2", "a2", "l3"], "diameter": dia, "wall": "3 mm",
+                             "operation": "new_body", "body_names": ["Main 01"]});
+            let mut h = Fake::new(vec![(2, "Main 01", odd)], vec!["Main 01"], "mm");
+            let out = run(&mut h, &json!({"paths": picks(&["l8"])})).unwrap();
+            assert_eq!(out["earlier_tubes_found"], 0, "{dia}");
+            assert!(out["warnings"][0].as_str().unwrap().contains("not a tube size"), "{dia}");
+        }
+        // More curves than one tube has.
+        let many: Vec<String> = (0..=MAX_PATH_CURVES).map(|i| format!("l{i}")).collect();
+        let mut h = Fake::new(vec![], vec![], "mm");
+        assert!(run(&mut h, &json!({"paths": picks(&many.iter().map(String::as_str).collect::<Vec<_>>())})).unwrap_err().starts_with("paths:"));
     }
 
     #[test]

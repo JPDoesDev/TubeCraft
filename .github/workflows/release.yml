@@ -1,0 +1,51 @@
+name: Release
+
+# The release zip is built here, from the tagged source, and never on a developer's machine:
+# the attestation lets anyone check that the zip they install came from this run.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: The tag is the plugin's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' tubecraft/plugin.json | head -n 1)
+          test "v$version" = "$TAG" || { echo "tag $TAG, plugin.json $version"; exit 1; }
+          echo "ZIP=dist/tubecraft-$version.zip" >> "$GITHUB_ENV"
+      - run: cargo test --locked
+      - run: cargo xtask zip
+      - run: sha256sum "$ZIP" | tee "$ZIP.sha256"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.ZIP }}
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            sed -n "/^## ${TAG#v} /,/^## /p" CHANGELOG.md | sed '1d;$d'
+            echo
+            echo "SHA-256 of \`$(basename "$ZIP")\`: \`$(cut -d' ' -f1 "$ZIP.sha256")\`"
+            echo
+            echo "Check where it was built: \`gh attestation verify $(basename "$ZIP") --repo $GITHUB_REPOSITORY\`"
+          } > notes.md
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" --title "TubeCraft ${TAG#v}" --notes-file notes.md --verify-tag

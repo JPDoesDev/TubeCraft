@@ -1,2 +1,5 @@
 target/
 .~*.lock
+# Built: `cargo xtask build` and `cargo xtask dist`. Releases are built by CI.
+/dist/
+/tubecraft/tubecraft.wasm

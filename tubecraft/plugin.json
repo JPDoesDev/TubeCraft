@@ -1,7 +1,7 @@
 {
   "id": "tubecraft",
   "name": "TubeCraft",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Turns sketch lines and arcs into bent, coped and mitred round tube, for roll cages and tube frames. Each run makes one tube in its own size and copes it to the tubes already in the design, flush or square to the wall as a tube laser cuts.",
   "capabilities": [
     "commands@0.2"
@@ -11,6 +11,7 @@
       "type": "array",
       "title": "Tube path",
       "minItems": 1,
+      "maxItems": 500,
       "description": "The lines and arcs of one tube, joined end to end on tangent, in any order. The tube is coped to the tubes already in the design; an earlier tube that ends on it, where it runs through, is coped to it instead.",
       "x-solidcraft-selection": {
         "version": 1,

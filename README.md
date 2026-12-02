@@ -16,7 +16,10 @@ already made, mitred or butted at free corners.
 
 Needs SolidCraft 0.48.1 or later (tested with 0.49.1).
 
-1. Download [`dist/tubecraft-0.4.0.zip`](dist/tubecraft-0.4.0.zip).
+1. Download `tubecraft-<version>.zip` from the
+   [latest release](https://github.com/JPDoesDev/TubeCraft/releases/latest). It is built from the
+   tagged source by this repository's release workflow; [SECURITY.md](SECURITY.md) says how to
+   check that.
 2. In SolidCraft: **Preferences › Plugins › Install plugin…**, pick the zip.
 3. Review what it asks for (no folders, no network, no command groups) and choose **Install**.
 
@@ -87,18 +90,17 @@ Needs Rust and `solidcraft-cli`.
 rustup target add wasm32-unknown-unknown
 cargo test            # unit tests: geometry, planner, command sequence
 cargo xtask test      # build, then the plugin cases on the real host
-cargo xtask dist      # dist/tubecraft-<version>.zip
+cargo xtask dist      # dist/tubecraft-<version>.zip, to try out; releases are built by CI
 cargo xtask fixtures  # remake the test designs, after a change to the made geometry
 ```
 
 | Path | Holds |
 |---|---|
-| `tubecraft/` | The package: manifest, built component, test cases |
+| `tubecraft/` | The package: manifest, test cases, and the component once built |
 | `tubecraft-plugin/` | The Rust crate that builds the component |
 | `xtask/` | The build tasks |
 | `fixtures/` | The runs that make the test designs holding earlier tubes |
 | `examples/` | The example wireframe and designs made from the test runs |
-| `dist/` | The release zip |
 | `docs/DESIGN.md` | Rules, the commands used, how the perpendicular cope works, roadmap |
 
 Each plugin case checks the volume SolidCraft measures. Those that can be worked out by hand
