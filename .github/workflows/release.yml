@@ -32,7 +32,8 @@ jobs:
           echo "ZIP=dist/tubecraft-$version.zip" >> "$GITHUB_ENV"
       - run: cargo test --locked
       - run: cargo xtask zip
-      - run: sha256sum "$ZIP" | tee "$ZIP.sha256"
+      # Named without its folder, so `sha256sum -c` works beside the downloaded zip.
+      - run: cd dist && sha256sum "$(basename "$ZIP")" | tee "$(basename "$ZIP").sha256"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ env.ZIP }}
