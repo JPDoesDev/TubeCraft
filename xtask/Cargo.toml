@@ -6,4 +6,4 @@ license.workspace = true
 publish = false
 
 [dependencies]
-wit-component = "0.263"
+wit-component = "0.264"
